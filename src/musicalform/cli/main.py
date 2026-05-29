@@ -98,6 +98,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print information about skipped files.",
     )
 
+    # ---- export subcommand --------------------------------------------------
+    export_parser = subparsers.add_parser(
+        "export",
+        help="Export UI artifacts (JSON Schema, vocabulary, conformance corpus).",
+        description="Emit the JSON Schema, controlled vocabulary, or conformance corpus "
+        "consumed by the structured annotation UI. All are derived from the enums.",
+    )
+    export_parser.add_argument("target", choices=["schema", "vocab", "corpus"], help="What to export.")
+    export_parser.add_argument("-c", "--csv", help="test_cases-style CSV (required for 'corpus').")
+    export_parser.add_argument("-o", "--output", help="Output path/dir. Default: <target>.json in the cwd.")
+
+    # ---- migrate subcommand -------------------------------------------------
+    migrate_parser = subparsers.add_parser(
+        "migrate",
+        help="Convert legacy TiLiA string labels into structured YAML sidecars.",
+        description="Parse each HIERARCHY component label into structured form and write a "
+        "<stem>.form.yaml sidecar; unparseable labels are reported for cleanup.",
+    )
+    migrate_parser.add_argument("-j", "--json", help="A TiLiA JSON file.")
+    migrate_parser.add_argument("-d", "--directory", help="A directory to recursively scan for TiLiA JSON files.")
+    migrate_parser.add_argument(
+        "-o", "--output", help="Output path/dir for .form.yaml files. Default: beside each JSON file."
+    )
+    migrate_parser.add_argument("-v", "--verbose", action="store_true", help="Report skipped files.")
+
     return parser
 
 
@@ -125,6 +150,19 @@ def run():
             json_dir=args.directory,
             output=args.output,
             all_columns=args.all_columns,
+            verbose=args.verbose,
+        )
+    elif args.subcommand == "export":
+        from musicalform.cli.export import export
+
+        export(args.target, output=args.output, csv_file=args.csv)
+    elif args.subcommand == "migrate":
+        from musicalform.cli.export import migrate
+
+        migrate(
+            json_file=args.json,
+            json_dir=args.directory,
+            output=args.output,
             verbose=args.verbose,
         )
 
