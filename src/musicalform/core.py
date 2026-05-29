@@ -129,6 +129,14 @@ class SingleFunction(FormalFunction):
             label = label + " /"
         return label
 
+    def to_dict(self) -> dict:
+        d = {"name": self.name.name}
+        if self.notional:
+            d["notional"] = True
+        if self.crossing_rightward:
+            d["crossing_rightward"] = True
+        return d
+
 
 @compact_repr
 @dataclass
@@ -159,6 +167,12 @@ class GenericFunction(SingleFunction):
         card = {1: "st", 2: "nd", 3: "rd"}.get(self.cardinality, "th")
         return f"{self.cardinality}{card} {label}"
 
+    def to_dict(self) -> dict:
+        d = super().to_dict()
+        if self.cardinality is not None:
+            d["cardinality"] = self.cardinality
+        return d
+
 
 @dataclass
 class FunctionalTransformation(FormalFunction):
@@ -171,6 +185,9 @@ class FunctionalTransformation(FormalFunction):
 
     def to_label(self, abbreviate: bool = True) -> str:
         return f"{self.source.to_label(abbreviate=abbreviate)} > " f"{self.target.to_label(abbreviate=abbreviate)}"
+
+    def to_dict(self) -> dict:
+        return {"source": self.source.to_dict(), "target": self.target.to_dict()}
 
 
 # ---------------------------------------------------------------------------
@@ -221,6 +238,25 @@ class FormalType:
     def __str__(self):
         return self.to_label(abbreviate=True)
 
+    @classmethod
+    def from_dict(cls, data: Optional[dict]) -> Optional[FormalType]:
+        if data is None:
+            return None
+        sub = data.get("sub")
+        return cls(
+            main_type=MainType(data["main"]),
+            sub_type=SubType(sub) if sub else None,
+            notional=data.get("notional", False),
+        )
+
+    def to_dict(self) -> dict:
+        d = {"main": self.main_type.name}
+        if self.sub_type is not None:
+            d["sub"] = self.sub_type.name
+        if self.notional:
+            d["notional"] = True
+        return d
+
 
 # ---------------------------------------------------------------------------
 # References
@@ -236,16 +272,35 @@ class SingleReference(References):
     def from_parse(cls, parse: dict):
         if parse is None:
             return None
-        name = parse.pop("Name", ReferenceSentinel.previous)
+        name = parse.pop("Name", None)
+        # The parser may yield a name as a list of per-character regex matches
+        # (e.g. for multi-character or apostrophe names like "B'"); concatenate it
+        # the same way _parse_name does. A missing name means the "previous" sentinel.
+        reference = ReferenceSentinel.previous if name is None else _parse_name(name)
         operator_chars = parse.pop("MaterialOperators", [])
         operators = _parse_material_operator_chars(operator_chars)
-        return cls(reference=name, operators=operators)
+        return cls(reference=reference, operators=operators)
 
     def to_label(self, abbreviate: bool = True) -> str:
         ref = self.reference
         if abbreviate and ref is ReferenceSentinel.previous:
             ref = "_"
-        return ref + "".join(op.alias if abbreviate else op.name for op in self.operators)
+        # operators is a set; render in a deterministic (name-sorted) order so the string
+        # output is stable and reproducible by the TypeScript port (matches to_dict).
+        ops = sorted(self.operators, key=lambda op: op.name)
+        return ref + "".join(op.alias if abbreviate else op.name for op in ops)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> SingleReference:
+        ref = data["ref"]
+        reference = ReferenceSentinel.previous if ref == ReferenceSentinel.previous.name else ref
+        operators = {MaterialOperator(op) for op in data.get("operators", [])}
+        return cls(reference=reference, operators=operators)
+
+    def to_dict(self) -> dict:
+        ref = self.reference
+        ref_out = ref.name if isinstance(ref, ReferenceSentinel) else ref
+        return {"ref": ref_out, "operators": sorted(op.name for op in self.operators)}
 
 
 @compact_repr
@@ -282,6 +337,17 @@ class MaterialReferences(References):
         if self.unordered:
             return f"({refs})"
         return refs
+
+    @classmethod
+    def from_dict(cls, data: dict) -> MaterialReferences:
+        refs = tuple(SingleReference.from_dict(r) for r in data.get("refs", []))
+        return cls(references=refs, unordered=data.get("unordered", False))
+
+    def to_dict(self) -> dict:
+        d = {"kind": "references", "refs": [r.to_dict() for r in self.references]}
+        if self.unordered:
+            d["unordered"] = True
+        return d
 
 
 @dataclass
@@ -326,6 +392,22 @@ class TransformationalReferences(References):
         return f"{source},{target}"  # for transformation, the comma needs to be present in order
         # to attribute the reference correctly
 
+    @classmethod
+    def from_dict(cls, data: dict) -> TransformationalReferences:
+        src = data.get("source")
+        tgt = data.get("target")
+        return cls(
+            source_references=MaterialReferences.from_dict(src) if src else None,
+            target_references=MaterialReferences.from_dict(tgt) if tgt else None,
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "kind": "transformational",
+            "source": self.source_references.to_dict() if self.source_references else None,
+            "target": self.target_references.to_dict() if self.target_references else None,
+        }
+
 
 # ---------------------------------------------------------------------------
 # Labels
@@ -359,6 +441,19 @@ class PlaceholderLabel(ReferencingLabel):
         if not omit_references and self.material is not None:
             label += f" [{self.material.to_label(abbreviate=abbreviate)}]"
         return label
+
+    @classmethod
+    def from_dict(cls, data: dict) -> PlaceholderLabel:
+        return cls(
+            name=PlaceholderName(data["name"]),
+            material=_material_from_dict(data.get("material")),
+        )
+
+    def to_dict(self) -> dict:
+        d = {"kind": "placeholder", "name": self.name.name}
+        if self.material is not None:
+            d["material"] = self.material.to_dict()
+        return d
 
 
 @compact_repr(certainty=CertaintyName.default)
@@ -397,6 +492,25 @@ class FormLabel(ReferencingLabel):
 
     def __str__(self):
         return self.to_label(abbreviate=True)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> FormLabel:
+        return cls(
+            function=_function_from_dict(data["function"]),
+            type=FormalType.from_dict(data.get("type")),
+            material=_material_from_dict(data.get("material")),
+            certainty=CertaintyName(data.get("certainty", CertaintyName.default)),
+        )
+
+    def to_dict(self) -> dict:
+        d = {"kind": "form", "function": self.function.to_dict()}
+        if self.type is not None:
+            d["type"] = self.type.to_dict()
+        if self.material is not None:
+            d["material"] = self.material.to_dict()
+        if self.certainty != CertaintyName.default:
+            d["certainty"] = self.certainty.name
+        return d
 
 
 @dataclass
@@ -457,6 +571,75 @@ class AnnotationLabel:
 
     def __str__(self):
         return self.to_label(abbreviate=True)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> Self:
+        return cls(
+            name=data.get("name"),
+            form_labels=[_form_from_dict(f) for f in data["forms"]],
+        )
+
+    def to_dict(self) -> dict:
+        d: dict = {}
+        if self.name is not None:
+            d["name"] = self.name
+        d["forms"] = [fl.to_dict() for fl in self.form_labels]
+        return d
+
+
+# ---------------------------------------------------------------------------
+# Structured-dict (de)serialization helpers (module-private)
+# These dispatch the polymorphic `function`, `material`, and `forms` slots.
+# ---------------------------------------------------------------------------
+
+
+def _resolve_function_name(name: str, generic: bool) -> SpecificFunctionName | UnitName:
+    """Resolve a serialized function name back to its enum member.
+
+    Specific-vs-generic is implied by the name itself (the two enums are disjoint
+    except for ``movement``). The sole ambiguous case is ``movement`` (both a
+    SpecificFunctionName and a UnitName): a present cardinality forces the generic
+    reading, otherwise it defaults to specific.
+    """
+    if generic:
+        return UnitName(name)
+    try:
+        return SpecificFunctionName(name)
+    except ValueError:
+        return UnitName(name)
+
+
+def _function_from_dict(data: dict) -> FormalFunction:
+    if "source" in data or "target" in data:
+        return FunctionalTransformation(
+            source=_function_from_dict(data["source"]),
+            target=_function_from_dict(data["target"]),
+        )
+    cardinality = data.get("cardinality")
+    name = _resolve_function_name(data["name"], generic=cardinality is not None)
+    return SingleFunction.from_name(
+        name=name,
+        notional=data.get("notional", False),
+        crossing_rightward=data.get("crossing_rightward", False),
+        cardinality=cardinality,
+    )
+
+
+def _material_from_dict(data: Optional[dict]) -> Optional[References]:
+    if data is None:
+        return None
+    kind = data.get("kind")
+    if kind == "transformational":
+        return TransformationalReferences.from_dict(data)
+    if kind == "references":
+        return MaterialReferences.from_dict(data)
+    raise ValueError(f"Unknown material kind: {kind!r}")
+
+
+def _form_from_dict(data: dict) -> ReferencingLabel:
+    if data.get("kind") == "placeholder":
+        return PlaceholderLabel.from_dict(data)
+    return FormLabel.from_dict(data)
 
 
 # ---------------------------------------------------------------------------
