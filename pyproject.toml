@@ -22,12 +22,14 @@ classifiers = [
 dependencies = [
     "DHParser>=1.8.3",
     "pandas>=2.0",
+    "PyYAML>=6.0",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
     "pytest-cov>=4.0",
+    "jsonschema>=4.0",
     "tox>=4.0",
     "tox-uv>=1.0",
     "pre-commit",
