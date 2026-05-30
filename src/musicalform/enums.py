@@ -133,7 +133,7 @@ class SpecificFunctionName(FancyStrEnum):
     pres = presentation
     primary_theme_zone = auto()
     ptz = primary_theme_zone
-    primary_theme = primary_theme_zone
+    primary_theme = auto()
     pt = primary_theme
     recapitulation = auto()
     recap = recapitulation
@@ -143,7 +143,7 @@ class SpecificFunctionName(FancyStrEnum):
     rtr = retransition
     secondary_theme_zone = auto()
     stz = secondary_theme_zone
-    secondary_theme = secondary_theme_zone
+    secondary_theme = auto()
     st = secondary_theme
     sequence = auto()
     seq = sequence
